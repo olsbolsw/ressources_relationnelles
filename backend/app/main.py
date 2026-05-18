@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.database import Base, SessionLocal, engine
 from app.routers import api_router
 from app.seed import seed_if_empty
+from app.services.users import dedupe_users_by_email
 
 
 @asynccontextmanager
@@ -14,6 +15,7 @@ async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
+        dedupe_users_by_email(db)
         seed_if_empty(db)
     finally:
         db.close()

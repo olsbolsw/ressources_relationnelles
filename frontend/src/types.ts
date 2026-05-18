@@ -44,13 +44,64 @@ export interface Comment {
   author_name: string
 }
 
+export interface ProgressState {
+  resource_id: number
+  is_favourite: boolean
+  exploited: boolean | null
+  bookmarked: boolean
+}
+
 export interface ProgressRow {
   resource_id: number
   title: string
   slug: string
+  resource_type: string
   is_favourite: boolean
   exploited: boolean | null
   bookmarked: boolean
+}
+
+export interface Participation {
+  resource_id: number
+  title: string
+  slug: string
+  resource_type: string
+  author_name: string
+  invited_at: string
+}
+
+export interface ProgressDashboard {
+  favourites: ProgressRow[]
+  exploited: ProgressRow[]
+  not_exploited: ProgressRow[]
+  bookmarked: ProgressRow[]
+  participations: Participation[]
+}
+
+export interface ShareResult {
+  share_url: string
+  slug: string
+  visibility: string
+  message: string
+}
+
+export interface Participant {
+  id: number
+  user_id: number
+  full_name: string
+  email: string
+  invited_by_id: number | null
+  created_at: string
+  is_owner: boolean
+}
+
+export interface ResourceMessage {
+  id: number
+  resource_id: number
+  author_id: number
+  author_name: string
+  body: string
+  created_at: string
 }
 
 export interface StatsSummary {
@@ -61,4 +112,14 @@ export interface StatsSummary {
   searches: number
   shares: number
   creations: number
+}
+
+export const COLLAB_TYPES = new Set(['activite', 'jeu', 'activity'])
+
+export function isCollaborativeType(type: string) {
+  return COLLAB_TYPES.has(type.toLowerCase())
+}
+
+export function canCitizenDelete(status: Resource['status']) {
+  return status === 'draft' || status === 'pending'
 }

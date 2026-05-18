@@ -42,6 +42,10 @@ class User(Base):
     resources: Mapped[list["Resource"]] = relationship(back_populates="author")
     comments: Mapped[list["Comment"]] = relationship(back_populates="author")
     progress: Mapped[list["UserResourceProgress"]] = relationship(back_populates="user")
+    participations: Mapped[list["ResourceParticipant"]] = relationship(
+        back_populates="user", foreign_keys="ResourceParticipant.user_id"
+    )
+    resource_messages: Mapped[list["ResourceMessage"]] = relationship(back_populates="author")
 
 
 class Category(Base):
@@ -85,6 +89,12 @@ class Resource(Base):
         back_populates="resource", cascade="all, delete-orphan"
     )
     events: Mapped[list["ResourceEvent"]] = relationship(back_populates="resource", cascade="all, delete-orphan")
+    participants: Mapped[list["ResourceParticipant"]] = relationship(
+        back_populates="resource", cascade="all, delete-orphan"
+    )
+    messages: Mapped[list["ResourceMessage"]] = relationship(
+        back_populates="resource", cascade="all, delete-orphan"
+    )
 
 
 class Comment(Base):
@@ -126,3 +136,30 @@ class ResourceEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     resource: Mapped["Resource"] = relationship(back_populates="events")
+
+
+class ResourceParticipant(Base):
+    __tablename__ = "resource_participants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("resources.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    invited_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    resource: Mapped["Resource"] = relationship(back_populates="participants")
+    user: Mapped["User"] = relationship(back_populates="participations", foreign_keys=[user_id])
+    inviter: Mapped["User | None"] = relationship(foreign_keys=[invited_by_id])
+
+
+class ResourceMessage(Base):
+    __tablename__ = "resource_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("resources.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    resource: Mapped["Resource"] = relationship(back_populates="messages")
+    author: Mapped["User"] = relationship(back_populates="resource_messages")

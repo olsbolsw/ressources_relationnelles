@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Resource, ResourceEvent, ResourceStatus, ResourceVisibility, User, UserRole
-from app.schemas import ResourceCreate, ResourceOut, ResourceUpdate
+from app.schemas import ResourceCreate, ResourceOut, ResourceUpdate, ShareOut
+from app.services.participants import ensure_author_participant, is_participant
 from app.util_slug import slugify, unique_resource_slug
 
 router = APIRouter()
@@ -28,7 +29,7 @@ def _search_clause(q: str):
     )
 
 
-def _can_read(user: Optional[User], r: Resource) -> bool:
+def _can_read_with_db(db: Session, user: Optional[User], r: Resource) -> bool:
     if r.status == ResourceStatus.published and r.visibility == ResourceVisibility.public:
         return True
     if not user:
@@ -38,6 +39,8 @@ def _can_read(user: Optional[User], r: Resource) -> bool:
     if r.author_id == user.id:
         return True
     if r.status == ResourceStatus.published and r.visibility == ResourceVisibility.shared:
+        return True
+    if is_participant(db, r.id, user.id):
         return True
     return False
 
@@ -137,6 +140,20 @@ def admin_list_resources(
     return list(db.execute(stmt).scalars().all())
 
 
+@router.get("/id/{resource_id}", response_model=ResourceOut)
+def get_by_id(
+    resource_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    r = db.get(Resource, resource_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not _can_read_with_db(db, user, r):
+        raise HTTPException(status_code=404, detail="Not found")
+    return r
+
+
 @router.get("/by-slug/{slug}", response_model=ResourceOut)
 def get_by_slug(
     slug: str,
@@ -146,8 +163,10 @@ def get_by_slug(
     r = db.execute(select(Resource).where(Resource.slug == slug)).scalar_one_or_none()
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
-    if not _can_read(user, r):
+    if not _can_read_with_db(db, user, r):
         raise HTTPException(status_code=404, detail="Not found")
+    if user and r.author_id == user.id:
+        ensure_author_participant(db, r)
     if r.status == ResourceStatus.published and r.visibility == ResourceVisibility.public:
         _log_event(db, r.id, "view", "")
     return r
@@ -181,6 +200,7 @@ def create_resource(payload: ResourceCreate, db: Session = Depends(get_db), user
     db.add(r)
     db.commit()
     db.refresh(r)
+    ensure_author_participant(db, r)
     _log_event(db, r.id, "create", f"user:{user.id}")
     return r
 
@@ -203,10 +223,84 @@ def update_resource(
         r.slug = unique_resource_slug(db, slugify(data["title"]))
     for k in ("summary", "body", "relation_types", "resource_type", "visibility", "category_id", "status"):
         if k in data:
+            if k == "status" and user.role == UserRole.citizen:
+                continue
             setattr(r, k, data[k])
+    if (
+        user.role == UserRole.citizen
+        and data.get("visibility") == ResourceVisibility.public
+        and r.status == ResourceStatus.draft
+    ):
+        r.status = ResourceStatus.pending
     db.commit()
     db.refresh(r)
+    ensure_author_participant(db, r)
     return r
+
+
+def _share_path(r: Resource) -> str:
+    return f"/r/{r.slug}"
+
+
+@router.post("/id/{resource_id}/share", response_model=ShareOut)
+def share_resource(
+    resource_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    r = db.get(Resource, resource_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not _can_read_with_db(db, user, r):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    is_author = r.author_id == user.id
+    path = _share_path(r)
+
+    # Citoyen (non auteur) : partager une publication publique = copier le lien + statistique
+    if not is_author and user.role == UserRole.citizen:
+        if r.status != ResourceStatus.published or r.visibility != ResourceVisibility.public:
+            raise HTTPException(
+                status_code=403,
+                detail="Vous pouvez partager les ressources publiées et publiques du catalogue.",
+            )
+        _log_event(db, r.id, "share", f"user:{user.id}")
+        return ShareOut(
+            share_url=path,
+            slug=r.slug,
+            visibility=r.visibility,
+            message="Lien de la publication prêt à être envoyé.",
+        )
+
+    if not is_author and user.role not in (UserRole.moderator, UserRole.admin, UserRole.super_admin):
+        raise HTTPException(status_code=403, detail="Seul l'auteur peut modifier la visibilité")
+
+    if r.status not in (ResourceStatus.published, ResourceStatus.pending, ResourceStatus.draft):
+        raise HTTPException(status_code=400, detail="Ressource non partageable")
+
+    message = "Lien de partage prêt."
+    if r.visibility == ResourceVisibility.private:
+        r.visibility = ResourceVisibility.shared
+        if r.status == ResourceStatus.draft:
+            r.status = ResourceStatus.pending
+        db.commit()
+        db.refresh(r)
+        message = (
+            "Ressource passée en mode partagé (visible par les comptes connectés). "
+            "Lien copié dans le presse-papiers."
+        )
+    elif r.status == ResourceStatus.published and r.visibility == ResourceVisibility.public:
+        message = "Publication publique : lien copié pour la diffuser."
+    elif r.visibility == ResourceVisibility.shared:
+        message = "Ressource partagée : lien copié."
+
+    _log_event(db, r.id, "share", f"user:{user.id}")
+    return ShareOut(
+        share_url=path,
+        slug=r.slug,
+        visibility=r.visibility,
+        message=message,
+    )
 
 
 @router.post("/id/{resource_id}/validate", response_model=ResourceOut)
@@ -244,8 +338,11 @@ def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User 
         db.delete(r)
         db.commit()
         return
-    if r.author_id == user.id and r.status != ResourceStatus.published:
+    if r.author_id == user.id and r.status in (ResourceStatus.draft, ResourceStatus.pending):
         db.delete(r)
         db.commit()
         return
-    raise HTTPException(status_code=403, detail="Forbidden")
+    raise HTTPException(
+        status_code=403,
+        detail="Seuls les brouillons et ressources en attente peuvent être supprimés par leur auteur.",
+    )

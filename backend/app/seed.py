@@ -2,6 +2,7 @@ from sqlalchemy import select
 
 from app.core.security import get_password_hash
 from app.models import Category, Resource, ResourceStatus, ResourceVisibility, User, UserRole
+from app.services.participants import ensure_author_participant
 from app.util_slug import slugify, unique_resource_slug
 
 
@@ -11,6 +12,7 @@ def seed_if_empty(db) -> None:
 
     users_spec = [
         ("citoyen@demo.fr", "Alex Martin", "demo1234", UserRole.citizen),
+        ("citoyen2@demo.fr", "Jordan Lee", "demo1234", UserRole.citizen),
         ("moderateur@demo.fr", "Sam Modo", "demo1234", UserRole.moderator),
         ("admin@demo.fr", "Pat Admin", "demo1234", UserRole.admin),
         ("super@demo.fr", "Super User", "demo1234", UserRole.super_admin),
@@ -62,20 +64,25 @@ def seed_if_empty(db) -> None:
             "activite",
         ),
     ]
+    created_resources: list[Resource] = []
     for i, (title, summary, body, rel, rtype) in enumerate(samples):
         slug = unique_resource_slug(db, slugify(title))
-        db.add(
-            Resource(
-                title=title,
-                slug=slug,
-                summary=summary,
-                body=body,
-                relation_types=rel,
-                resource_type=rtype,
-                visibility=ResourceVisibility.public,
-                status=ResourceStatus.published,
-                category_id=cat_ids[i % len(cat_ids)],
-                author_id=author.id,
-            )
+        res = Resource(
+            title=title,
+            slug=slug,
+            summary=summary,
+            body=body,
+            relation_types=rel,
+            resource_type=rtype,
+            visibility=ResourceVisibility.public,
+            status=ResourceStatus.published,
+            category_id=cat_ids[i % len(cat_ids)],
+            author_id=author.id,
         )
+        db.add(res)
+        created_resources.append(res)
     db.commit()
+    for res in created_resources:
+        db.refresh(res)
+        if res.resource_type in ("activite", "jeu", "activity"):
+            ensure_author_participant(db, res)

@@ -1,20 +1,20 @@
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
-
 from app.core.security import create_access_token, get_password_hash, verify_password
 from app.deps import DbSession
 from app.models import User, UserRole
 from app.schemas import Token, UserCreate, UserOut
+from app.services.users import find_user_by_email, normalize_email
 
 router = APIRouter()
 
 
 @router.post("/register", response_model=UserOut)
 def register(payload: UserCreate, db: DbSession):
-    if db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none():
+    email = normalize_email(payload.email)
+    if find_user_by_email(db, email):
         raise HTTPException(status_code=400, detail="Email already registered")
     user = User(
-        email=payload.email,
+        email=email,
         full_name=payload.full_name,
         hashed_password=get_password_hash(payload.password),
         role=UserRole.citizen,
@@ -36,7 +36,7 @@ class LoginRequest(BaseModel):
 
 @router.post("/login", response_model=Token)
 def login(payload: LoginRequest, db: DbSession):
-    user = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
+    user = find_user_by_email(db, payload.email)
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Wrong email or password")
     if not user.is_active:

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { apiGet, apiSend } from '../api'
 import { useAuth } from '../auth'
-import type { Category, Resource } from '../types'
+import { canCitizenDelete, type Category, type Resource } from '../types'
 
 export function MyResources() {
   const { token, user, loading } = useAuth()
@@ -12,8 +12,10 @@ export function MyResources() {
   const [summary, setSummary] = useState('')
   const [body, setBody] = useState('')
   const [visibility, setVisibility] = useState<'private' | 'shared' | 'public'>('public')
+  const [resourceType, setResourceType] = useState('article')
   const [categoryId, setCategoryId] = useState<number | ''>('')
   const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
 
   const load = () => {
     if (!token) return
@@ -33,6 +35,7 @@ export function MyResources() {
     e.preventDefault()
     if (!token) return
     setErr(null)
+    setMsg(null)
     await apiSend<Resource>(
       '/api/resources',
       'POST',
@@ -43,14 +46,50 @@ export function MyResources() {
         visibility,
         category_id: categoryId === '' ? null : categoryId,
         relation_types: '[]',
-        resource_type: 'article',
+        resource_type: resourceType,
       },
       token,
     )
     setTitle('')
     setSummary('')
     setBody('')
+    setMsg('Ressource créée.')
     load()
+  }
+
+  const share = async (r: Resource) => {
+    if (!token) return
+    setErr(null)
+    setMsg(null)
+    try {
+      const result = await apiSend<{ message: string; share_url: string }>(
+        `/api/resources/id/${r.id}/share`,
+        'POST',
+        {},
+        token,
+      )
+      const full = `${window.location.origin}${result.share_url}`
+      await navigator.clipboard.writeText(full).catch(() => {})
+      setMsg(result.message || `Lien copié : ${full}`)
+      load()
+    } catch (ex) {
+      setErr((ex as Error).message)
+    }
+  }
+
+  const remove = async (r: Resource) => {
+    if (!token || !canCitizenDelete(r.status)) return
+    const label = r.status === 'draft' ? 'brouillon' : 'ressource en attente'
+    if (!window.confirm(`Supprimer ce ${label} « ${r.title} » ?`)) return
+    setErr(null)
+    setMsg(null)
+    try {
+      await apiSend(`/api/resources/id/${r.id}`, 'DELETE', undefined, token)
+      setMsg('Ressource supprimée.')
+      load()
+    } catch (ex) {
+      setErr((ex as Error).message)
+    }
   }
 
   if (!loading && !user) return <Navigate to="/connexion" replace />
@@ -58,7 +97,12 @@ export function MyResources() {
   return (
     <div className="page">
       <h1>Mes ressources</h1>
+      <p className="muted">
+        Créez, modifiez et supprimez vos brouillons ou ressources en attente. Les activités permettent
+        d&apos;inviter des participants (compte déjà inscrit).
+      </p>
       {err && <p className="error">{err}</p>}
+      {msg && <p className="muted">{msg}</p>}
       <section className="card stack">
         <h2>Nouvelle ressource</h2>
         <form className="stack" onSubmit={create}>
@@ -75,14 +119,23 @@ export function MyResources() {
             <textarea className="input" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
           </label>
           <label className="field">
+            <span>Type</span>
+            <select className="input" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
+              <option value="article">Article</option>
+              <option value="fiche">Fiche</option>
+              <option value="activite">Activité (invitations + messages)</option>
+              <option value="jeu">Jeu</option>
+            </select>
+          </label>
+          <label className="field">
             <span>Visibilité</span>
             <select
               className="input"
               value={visibility}
               onChange={(e) => setVisibility(e.target.value as typeof visibility)}
             >
-              <option value="public">Publique (soumis à validation)</option>
-              <option value="shared">Partagée (brouillon)</option>
+              <option value="public">Publique (validation modérateur)</option>
+              <option value="shared">Partagée (comptes connectés)</option>
               <option value="private">Privée (brouillon)</option>
             </select>
           </label>
@@ -102,11 +155,11 @@ export function MyResources() {
             </select>
           </label>
           <button type="submit" className="btn">
-            Enregistrer
+            Créer
           </button>
         </form>
       </section>
-      <h2 className="mt">Mes brouillons et publications</h2>
+      <h2 className="mt">Mes publications</h2>
       <ul className="resource-list">
         {mine.map((r) => (
           <li key={r.id} className="card">
@@ -116,10 +169,30 @@ export function MyResources() {
             <div className="tags">
               <span className="pill">{r.status}</span>
               <span className="pill">{r.visibility}</span>
+              <span className="pill">{r.resource_type}</span>
+            </div>
+            <div className="cta-row">
+              <Link className="btn ghost" to={`/mes-ressources/${r.id}/editer`}>
+                Modifier
+              </Link>
+              <Link className="btn ghost" to={`/r/${r.slug}`}>
+                Voir
+              </Link>
+              {['draft', 'pending', 'published'].includes(r.status) && (
+                <button type="button" className="btn ghost" onClick={() => share(r)}>
+                  Partager
+                </button>
+              )}
+              {canCitizenDelete(r.status) && (
+                <button type="button" className="btn ghost danger-text" onClick={() => remove(r)}>
+                  Supprimer
+                </button>
+              )}
             </div>
           </li>
         ))}
       </ul>
+      {!mine.length && !err && <p className="muted">Vous n&apos;avez pas encore créé de ressource.</p>}
     </div>
   )
 }

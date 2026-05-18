@@ -133,10 +133,69 @@ class ProgressUpdate(BaseModel):
 class ProgressOut(BaseModel):
     resource_id: int
     is_favourite: bool
-    exploited: Optional[bool]
+    exploited: Optional[bool] = None
     bookmarked: bool
 
-    model_config = {"from_attributes": True}
+
+class ProgressRowOut(BaseModel):
+    resource_id: int
+    title: str
+    slug: str
+    resource_type: str = "article"
+    is_favourite: bool
+    exploited: Optional[bool] = None
+    bookmarked: bool
+
+
+class ParticipationOut(BaseModel):
+    resource_id: int
+    title: str
+    slug: str
+    resource_type: str
+    author_name: str
+    invited_at: datetime
+
+
+class ProgressDashboardOut(BaseModel):
+    favourites: list[ProgressRowOut] = []
+    exploited: list[ProgressRowOut] = []
+    not_exploited: list[ProgressRowOut] = []
+    bookmarked: list[ProgressRowOut] = []
+    participations: list[ParticipationOut] = []
+
+
+class ShareOut(BaseModel):
+    share_url: str
+    slug: str
+    visibility: ResourceVisibility
+    message: str = ""
+
+
+class InviteParticipantRequest(BaseModel):
+    email: EmailStr
+
+
+class ParticipantOut(BaseModel):
+    id: int
+    user_id: int
+    full_name: str
+    email: EmailStr
+    invited_by_id: Optional[int]
+    created_at: datetime
+    is_owner: bool = False
+
+
+class ResourceMessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class ResourceMessageOut(BaseModel):
+    id: int
+    resource_id: int
+    author_id: int
+    author_name: str
+    body: str
+    created_at: datetime
 
 
 class StatsSummary(BaseModel):

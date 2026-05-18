@@ -7,8 +7,16 @@ export function Help() {
       </p>
       <ul className="list">
         <li>
-          <strong>Citoyen</strong> — citoyen@demo.fr / demo1234 : catalogue, favoris, création de brouillon ou
-          soumission publique.
+          <strong>Citoyen</strong> — citoyen@demo.fr / demo1234 : création et édition, partage, favoris,
+          progression, activités avec invitations.
+        </li>
+        <li>
+          <strong>Citoyen 2</strong> — citoyen2@demo.fr / demo1234 : après invitation, ouvrir{' '}
+          <strong>Mon espace</strong> → section « Invitations reçues », puis cliquer sur l&apos;activité.
+        </li>
+        <li>
+          L&apos;invité doit avoir un <strong>compte déjà créé</strong> (même email que celui saisi). Les brouillons
+          et ressources en attente se suppriment depuis <strong>Mes ressources</strong>.
         </li>
         <li>
           <strong>Modérateur</strong> — moderateur@demo.fr / demo1234 : valider les ressources en attente, masquer
